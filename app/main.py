@@ -1,0 +1,152 @@
+from fastapi import FastAPI, Depends
+from sqlalchemy.orm import Session
+from fastapi import HTTPException
+from fastapi import FastAPI, Depends, HTTPException, Query
+
+from app.core.database import engine, Base, get_db
+from app.models.application import Application
+from app.schemas.application import ApplicationCreate, ApplicationStatusUpdate
+from sqlalchemy import func
+
+app = FastAPI(title="Capstone - Job Application Tracker")
+
+Base.metadata.create_all(bind=engine)
+
+
+@app.get("/")
+def root():
+    return {"message": "Capstone API is running"}
+
+
+@app.get("/health")
+def health_check():
+    return {"status": "healthy"}
+
+
+@app.post("/applications")
+def create_application(
+    application: ApplicationCreate,
+    db: Session = Depends(get_db)
+):
+    new_application = Application(**application.model_dump())
+
+    db.add(new_application)
+    db.commit()
+    db.refresh(new_application)
+
+    return new_application
+
+
+@app.get("/applications")
+def get_applications(
+    status: str | None = None,
+    company: str | None = None,
+    sort_by: str | None = None,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=10, ge=1, le=100),
+    db: Session = Depends(get_db)
+):
+    query = db.query(Application)
+
+    # Filter by status
+    if status:
+        query = query.filter(Application.status == status)
+
+    # Filter by company
+    if company:
+        query = query.filter(Application.company.ilike(f"%{company}%"))
+
+    # Sort by salary
+    if sort_by == "salary":
+        query = query.order_by(Application.salary.desc())
+
+    # Pagination
+    query = query.offset(skip).limit(limit)
+
+    return query.all()
+
+@app.get("/applications/{application_id}")
+def get_application(application_id: int, db: Session = Depends(get_db)):
+    application = db.query(Application).filter(Application.id == application_id).first()
+
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    return application
+
+@app.patch("/applications/{application_id}/status")
+def update_status(
+    application_id: int,
+    data: ApplicationStatusUpdate,
+    db: Session = Depends(get_db)
+):
+    application = db.query(Application).filter(
+        Application.id == application_id
+    ).first()
+
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    application.status = data.status
+
+    db.commit()
+    db.refresh(application)
+
+    return application
+
+@app.delete("/applications/{application_id}")
+def delete_application(application_id: int, db: Session = Depends(get_db)):
+    application = db.query(Application).filter(
+        Application.id == application_id
+    ).first()
+
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    db.delete(application)
+    db.commit()
+
+    return {"message": "Application deleted successfully"}
+
+@app.get("/stats")
+def get_stats(db: Session = Depends(get_db)):
+    total = db.query(func.count(Application.id)).scalar()
+
+    status_counts = (
+        db.query(Application.status, func.count(Application.id))
+        .group_by(Application.status)
+        .all()
+    )
+
+    stats = {
+        "total_applications": total,
+        "saved": 0,
+        "applied": 0,
+        "interview": 0,
+        "offer": 0,
+        "rejected": 0,
+        "withdrawn": 0
+    }
+
+    for status, count in status_counts:
+        stats[status] = count
+
+    if total > 0:
+        interview_rate = (stats["interview"] / total) * 100
+    else:
+        interview_rate = 0
+
+    stats["interview_rate"] = round(interview_rate, 2)
+
+    responded = stats["interview"] + stats["offer"] + stats["rejected"]
+
+    sent = total - stats["saved"]
+
+    if sent > 0:
+        response_rate = (responded / sent) * 100
+    else:
+        response_rate = 0
+
+    stats["response_rate"] = round(response_rate, 2)
+
+    return stats
