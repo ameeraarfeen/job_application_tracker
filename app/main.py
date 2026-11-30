@@ -1,12 +1,10 @@
-from fastapi import FastAPI, Depends
 from sqlalchemy.orm import Session
-from fastapi import HTTPException
-from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Path
+from sqlalchemy import func
 
 from app.core.database import engine, Base, get_db
 from app.models.application import Application
-from app.schemas.application import ApplicationCreate, ApplicationStatusUpdate
-from sqlalchemy import func
+from app.schemas.application import ApplicationCreate, ApplicationStatusUpdate, ApplicationUpdate
 
 app = FastAPI(title="Capstone - Job Application Tracker")
 
@@ -28,7 +26,9 @@ def create_application(
     application: ApplicationCreate,
     db: Session = Depends(get_db)
 ):
-    new_application = Application(**application.model_dump())
+    data = application.model_dump()
+    data["job_url"] = str(data["job_url"]) if data["job_url"] else None
+    new_application = Application(**data)
 
     db.add(new_application)
     db.commit()
@@ -66,7 +66,7 @@ def get_applications(
     return query.all()
 
 @app.get("/applications/{application_id}")
-def get_application(application_id: int, db: Session = Depends(get_db)):
+def get_application(application_id: int=Path(gt=0), db: Session = Depends(get_db)):
     application = db.query(Application).filter(Application.id == application_id).first()
 
     if application is None:
@@ -76,8 +76,8 @@ def get_application(application_id: int, db: Session = Depends(get_db)):
 
 @app.patch("/applications/{application_id}/status")
 def update_status(
-    application_id: int,
     data: ApplicationStatusUpdate,
+    application_id: int = Path(gt=0),
     db: Session = Depends(get_db)
 ):
     application = db.query(Application).filter(
@@ -94,8 +94,31 @@ def update_status(
 
     return application
 
+@app.patch("/applications/{application_id}")
+def update_application(
+    data: ApplicationUpdate,
+    application_id: int = Path(gt=0),
+    db: Session = Depends(get_db)
+):
+    application = db.query(Application).filter(
+        Application.id == application_id
+    ).first()
+
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found")
+
+    update_data = data.model_dump(exclude_unset=True)
+
+    for key, value in update_data.items():
+        setattr(application, key, value)
+
+    db.commit()
+    db.refresh(application)
+
+    return application
+
 @app.delete("/applications/{application_id}")
-def delete_application(application_id: int, db: Session = Depends(get_db)):
+def delete_application(application_id: int = Path(gt=0), db: Session = Depends(get_db)):
     application = db.query(Application).filter(
         Application.id == application_id
     ).first()
