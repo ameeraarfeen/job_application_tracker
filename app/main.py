@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 from fastapi import FastAPI, Depends, HTTPException, Query, Path
 from sqlalchemy import func
+from typing import Literal
 
 from app.core.database import engine, Base, get_db
 from app.models.application import Application
@@ -39,9 +40,9 @@ def create_application(
 
 @app.get("/applications")
 def get_applications(
-    status: str | None = None,
+    status: Literal["saved", "applied", "interview", "offer", "rejected", "withdrawn"] | None = None,
     company: str | None = None,
-    sort_by: str | None = None,
+    sort_by: Literal["salary"] | None = None,
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=100),
     db: Session = Depends(get_db)
@@ -110,6 +111,8 @@ def update_application(
     update_data = data.model_dump(exclude_unset=True)
 
     for key, value in update_data.items():
+        if key == "job_url" and value is not None:
+            value = str(value)
         setattr(application, key, value)
 
     db.commit()
